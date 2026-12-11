@@ -4,6 +4,20 @@
 # cascades child Applications / managed resources (including Sync-hook Jobs
 # with argocd.argoproj.io/hook-finalizer). Without waiting, tenant namespace
 # destroy races that cascade and can hang on Terminating namespaces.
+#
+# That cascade can also wedge permanently. If any object in the Application's
+# tracked resource set is already gone when the cascade reaches it -- a
+# Sync-hook Job removed by argocd.argoproj.io/hook-delete-policy, a child
+# Application removed by a concurrent teardown, a Job aged out by
+# ttlSecondsAfterFinished -- every retry fails with
+# `DeletionError: <kind> "<name>" not found`, Argo abandons the objects it has
+# not reached yet, and the Application keeps
+# resources-finalizer.argocd.argoproj.io forever. The wait below then times
+# out, Anarchy reports destroy-failed, and the tenant's namespaces leak on the
+# pool cluster with no way to reclaim them.
+#
+# A timed-out wait is therefore not an error here: it means Argo gave up, so
+# the finalizer is cleared and teardown continues.
 
 - name: Remove bootstrap ArgoCD application
   kubernetes.core.k8s:
@@ -23,3 +37,40 @@
   retries: "{{ ocp4_workload_gitops_bootstrap_remove_retries }}"
   delay: "{{ ocp4_workload_gitops_bootstrap_remove_delay }}"
   until: r_bootstrap_application.resources | length == 0
+  # A wedged cascade is recovered below instead of failing the whole destroy.
+  failed_when: false
+
+- name: Record why the bootstrap ArgoCD application is still present
+  ansible.builtin.set_fact:
+    _bootstrap_finalizers: "{{ r_bootstrap_application.resources[0].metadata.finalizers | default([]) }}"
+    _bootstrap_deletion_error: >-
+      {{ r_bootstrap_application.resources[0].status.conditions | default([])
+         | selectattr('type', 'equalto', 'DeletionError')
+         | map(attribute='message') | list | join('; ') or 'none reported' }}
+  when: r_bootstrap_application.resources | default([]) | length > 0
+
+- name: Report the wedged ArgoCD cascade
+  ansible.builtin.debug:
+    msg:
+      - >-
+        Application {{ ocp4_workload_gitops_bootstrap_application_name }} is
+        still present after
+        {{ ocp4_workload_gitops_bootstrap_remove_retries }} checks.
+      - "Finalizers: {{ _bootstrap_finalizers }}"
+      - "Deletion errors: {{ _bootstrap_deletion_error }}"
+  when: r_bootstrap_application.resources | default([]) | length > 0
+
+- name: Force-clear the ArgoCD resources finalizer
+  kubernetes.core.k8s_json_patch:
+    api_version: argoproj.io/v1alpha1
+    kind: Application
+    name: "{{ ocp4_workload_gitops_bootstrap_application_name }}"
+    namespace: "{{ ocp4_workload_gitops_bootstrap_namespace }}"
+    patch:
+      - op: replace
+        path: /metadata/finalizers
+        value: "{{ _bootstrap_finalizers | reject('equalto', 'resources-finalizer.argocd.argoproj.io') | list }}"
+  when:
+    - ocp4_workload_gitops_bootstrap_remove_force_finalizer | bool
+    - r_bootstrap_application.resources | default([]) | length > 0
+    - resources-finalizer.argocd.argoproj.io in _bootstrap_finalizers

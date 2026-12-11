@@ -54,3 +54,10 @@ ocp4_workload_gitops_bootstrap_application_ignore_tracking: false
 # Matches seaweedfs/s4 remove patterns (30 x 10s = 5 minutes).
 ocp4_workload_gitops_bootstrap_remove_retries: 30
 ocp4_workload_gitops_bootstrap_remove_delay: 10
+
+# ArgoCD's cascade delete can wedge when a tracked object is already gone, in
+# which case the wait above can never succeed and the Application keeps its
+# resources-finalizer.argocd.argoproj.io forever. When true, the finalizer is
+# cleared so teardown finishes instead of leaving the tenant's namespaces
+# behind on the pool cluster. Only ArgoCD's own finalizer is removed.
+ocp4_workload_gitops_bootstrap_remove_force_finalizer: true
