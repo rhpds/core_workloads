@@ -18,6 +18,14 @@
 #
 # A timed-out wait is therefore not an error here: it means Argo gave up, so
 # the finalizer is cleared and teardown continues.
+#
+# The other way this breaks is that the cluster is simply gone: a shared or
+# dynamic cluster destroyed ahead of its tenants leaves the AnarchySubject
+# pointing at an API hostname that no longer resolves. Every task here then
+# raises NameResolutionError, so teardown must treat "cannot reach the
+# cluster" as "nothing left to remove" rather than as a failure -- otherwise
+# the subject stays destroy-failed forever and the pool claim is never
+# released.
 
 - name: Remove bootstrap ArgoCD application
   kubernetes.core.k8s:
@@ -26,6 +34,18 @@
     name: "{{ ocp4_workload_gitops_bootstrap_application_name }}"
     namespace: "{{ ocp4_workload_gitops_bootstrap_namespace }}"
     state: absent
+  register: r_bootstrap_remove
+  # A decommissioned cluster cannot be contacted at all. Report it below and
+  # carry on: the inspection task decides whether anything is left to do.
+  ignore_errors: true
+
+- name: Report that the bootstrap ArgoCD application could not be removed
+  ansible.builtin.debug:
+    msg: >-
+      Could not remove Application
+      {{ ocp4_workload_gitops_bootstrap_application_name }}:
+      {{ r_bootstrap_remove.msg | default('no detail returned') }}
+  when: r_bootstrap_remove is failed
 
 - name: Wait for bootstrap ArgoCD application to be fully removed
   kubernetes.core.k8s_info:
@@ -36,7 +56,10 @@
   register: r_bootstrap_application
   retries: "{{ ocp4_workload_gitops_bootstrap_remove_retries }}"
   delay: "{{ ocp4_workload_gitops_bootstrap_remove_delay }}"
-  until: r_bootstrap_application.resources | length == 0
+  # default([]) matters: when the cluster is unreachable k8s_info returns a
+  # failed result with no 'resources' key, and a bare attribute lookup there
+  # aborts the task with "object of type 'dict' has no attribute 'resources'".
+  until: r_bootstrap_application.resources | default([]) | length == 0
   # A wedged cascade is recovered below instead of failing the whole destroy.
   failed_when: false
 
@@ -73,4 +96,5 @@
   when:
     - ocp4_workload_gitops_bootstrap_remove_force_finalizer | bool
     - r_bootstrap_application.resources | default([]) | length > 0
+    - not (r_bootstrap_application.failed | default(false) | bool)
     - resources-finalizer.argocd.argoproj.io in _bootstrap_finalizers
