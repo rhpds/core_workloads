@@ -1,22 +1,4 @@
 ---
-# RHSB-2026-022 / CVE-2026-133354: OLMv0 aggregates operator CRD permissions
-# into the default edit/admin ClusterRoles, so a namespace admin can create
-# Centrals. Recent ACS operator builds taint a fresh Central with
-# Tainted/UnsafeRBAC and refuse to reconcile while that holds.
-- name: Disable OLMv0 RBAC aggregation (RHSB-2026-022)
-  when: ocp4_workload_rhacs_disable_olm_rbac_aggregation | default(true) | bool
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: operator.openshift.io/v1
-      kind: OLMConfig
-      metadata:
-        name: cluster
-      spec:
-        features:
-          roleAggregation:
-            disable: true
-
 - name: Install RHACS Operator
   ansible.builtin.include_role:
     name: install_operator
