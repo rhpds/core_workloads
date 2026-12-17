@@ -61,3 +61,37 @@ ocp4_workload_gitops_bootstrap_remove_delay: 10
 # cleared so teardown finishes instead of leaving the tenant's namespaces
 # behind on the pool cluster. Only ArgoCD's own finalizer is removed.
 ocp4_workload_gitops_bootstrap_remove_force_finalizer: true
+
+# ---------------------------------------------------------------------------
+# provision_data published by the GitOps tree
+# ---------------------------------------------------------------------------
+# Lets the deployed tree hand values back to the result page: the chart writes
+# a labelled ConfigMap containing `provision_data`, and this role merges those
+# into agnosticd_user_info once every Application is Healthy and Synced.
+#
+# This is for values the order CANNOT compute -- a URL carrying a token minted
+# in-cluster, say. Anything derivable from the guid should be derived in the
+# catalog item instead of round-tripping through a ConfigMap.
+#
+# OFF BY DEFAULT. The task ran unconditionally until #88, which disabled it
+# because the `users` dict it creates forces a Users tab onto single-user CIs.
+# Off means no existing consumer changes behaviour.
+ocp4_workload_gitops_bootstrap_gather_provision_data: false
+
+# Label selector for those ConfigMaps. Empty keeps the historical derived
+# value: 'demo.redhat.com/tenant-<guid>' when ..._application_name is exactly
+# 'bootstrap-tenant', and 'demo.redhat.com/infra' otherwise. Set it explicitly
+# if your application is named anything else -- the derived form will not
+# match what you expect, and matches silently rather than failing.
+ocp4_workload_gitops_bootstrap_provision_data_label: ""
+
+# Publish the `users` key, and with it the demo.redhat.com Users tab. Right
+# for a workshop order where each seat needs its own row; wrong for a
+# single-user CI, which is what #88 was about. The rest of the provision_data
+# is published either way.
+ocp4_workload_gitops_bootstrap_provision_data_users: false
+
+# How long to wait for those ConfigMaps, at 10s intervals. A chart usually
+# writes them from a PostSync hook, so they can lag the Application going
+# Healthy. Never fails the order -- it gives up and moves on.
+ocp4_workload_gitops_bootstrap_provision_data_retries: 30
