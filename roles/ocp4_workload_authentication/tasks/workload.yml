@@ -28,6 +28,18 @@
       _ocp4_workload_authentication_auth_method: >-
         {{ 'aro_hcp' if _aro_hosted_control_plane else ('rosa' if _cluster_type == 'rosa' else '') }}
 
+- name: Check whether the authentication ClusterOperator is installed
+  kubernetes.core.k8s_info:
+    api_version: config.openshift.io/v1
+    kind: ClusterOperator
+    name: authentication
+  register: r_ocp4_workload_authentication_operator
+
+- name: Record whether the authentication ClusterOperator is installed
+  ansible.builtin.set_fact:
+    _ocp4_workload_authentication_operator_present: >-
+      {{ r_ocp4_workload_authentication_operator.resources | default([]) | length > 0 }}
+
 - name: Require initialized deployment settings for ARO HCP
   when: _ocp4_workload_authentication_auth_method == 'aro_hcp'
   ansible.builtin.assert:
@@ -101,14 +113,16 @@
 
 # Changing the OAuth configuration restarts kube-apiserver. On SNO the API is
 # briefly unavailable, so wait for the cluster operators to settle before the
-# next workload touches the cluster.
+# next workload touches the cluster. A hosted control plane does not install
+# the authentication ClusterOperator, and this change does not roll the API
+# there, so the wait cannot succeed and is not needed.
 - name: Wait for the API rollout to start after auth changes
-  when: _ocp4_workload_authentication_auth_method != 'rosa'
+  when: _ocp4_workload_authentication_operator_present | bool
   ansible.builtin.pause:
     seconds: "{{ ocp4_workload_authentication_api_wait_pause }}"
 
 - name: Wait until kube-apiserver and authentication are settled
-  when: _ocp4_workload_authentication_auth_method != 'rosa'
+  when: _ocp4_workload_authentication_operator_present | bool
   kubernetes.core.k8s_info:
     api_version: config.openshift.io/v1
     kind: ClusterOperator
