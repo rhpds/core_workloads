@@ -147,40 +147,81 @@
 #       <USERNAME>:
 #         namespace: {{ $nsName }}
 
-# - name: Set the configmap label variable
-#   ansible.builtin.set_fact:
-#     configmap_label: >-
-#       {{ 'demo.redhat.com/tenant-' ~ guid
-#          if ocp4_workload_gitops_bootstrap_application_name == 'bootstrap-tenant'
-#          else 'demo.redhat.com/infra' }}
+# OPT-IN, AND OFF BY DEFAULT ON PURPOSE.
+#
+# This block ran unconditionally until #88, which commented it out wholesale
+# because the `users` dict it produces makes demo.redhat.com render a Users
+# tab, and on a single-user CI that tab should not be there.
+#
+# Removing the capability was heavier than the problem it solved. A workshop
+# order with N seats WANTS exactly that tab -- it is how an attendee finds
+# their own URL -- so this comes back as a flag rather than a revert.
+# Default false keeps every existing consumer on the #88 behaviour: a CI
+# that does not set the flag runs no extra task and sees no change.
+- name: Gather provision_data published by the GitOps tree
+  when: ocp4_workload_gitops_bootstrap_gather_provision_data | bool
+  block:
 
-# - name: Retrieve matching ConfigMaps and wait for provision_data, if any
-#   kubernetes.core.k8s_info:
-#     api_version: v1
-#     kind: ConfigMap
-#     label_selectors:
-#       - "{{ configmap_label }}"
-#   register: cm_provision_data
-#   retries: 30
-#   delay: 10
-#   until:
-#     - cm_provision_data.resources | length > 0
-#     - >-
-#       cm_provision_data.resources | map(attribute='data')
-#       | map(attribute='provision_data', default='')
-#       | select('ne', '') | list | length == cm_provision_data.resources | length
-#   failed_when: false
+    # EXPLICIT LABEL FIRST. The derived fallback keys on the application
+    # being named exactly 'bootstrap-tenant', which nothing enforces -- a CI
+    # naming its application 'bootstrap-<guid>' silently got the infra label
+    # instead of its own tenant one, and then matched either nothing or
+    # another tenant's ConfigMap. Set
+    # ocp4_workload_gitops_bootstrap_provision_data_label and the guessing
+    # stops. The fallback is kept so existing callers behave as before.
+    - name: Set the configmap label variable
+      ansible.builtin.set_fact:
+        configmap_label: >-
+          {{ ocp4_workload_gitops_bootstrap_provision_data_label
+             if ocp4_workload_gitops_bootstrap_provision_data_label | length > 0
+             else ('demo.redhat.com/tenant-' ~ guid
+                   if ocp4_workload_gitops_bootstrap_application_name == 'bootstrap-tenant'
+                   else 'demo.redhat.com/infra') }}
 
-# - name: Process ConfigMap provision data, if any
-#   when:
-#     - cm_provision_data.resources | default([]) | length > 0
-#   block:
-#     - name: Merge provision_data from all ConfigMaps
-#       ansible.builtin.set_fact:
-#         provision_data: "{{ provision_data | default({}) | combine(item.data.provision_data | from_yaml, recursive=True) }}"
-#       loop: "{{ cm_provision_data.resources }}"
-#       when: item.data.provision_data is defined
+    - name: Retrieve matching ConfigMaps and wait for provision_data, if any
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        label_selectors:
+          - "{{ configmap_label }}"
+      register: cm_provision_data
+      retries: "{{ ocp4_workload_gitops_bootstrap_provision_data_retries }}"
+      delay: 10
+      until:
+        - cm_provision_data.resources | length > 0
+        - >-
+          cm_provision_data.resources | map(attribute='data')
+          | map(attribute='provision_data', default='')
+          | select('ne', '') | list | length == cm_provision_data.resources | length
+      # NEVER FAIL THE ORDER OVER THIS. Everything above has already waited
+      # for the applications to be Healthy and Synced, so by here the
+      # environment is built; a missing ConfigMap costs the result page some
+      # links, not the cluster.
+      failed_when: false
 
-#     - name: Add data to agnosticd_user_info
-#       agnosticd.core.agnosticd_user_info:
-#         data: "{{ provision_data }}"
+    - name: Process ConfigMap provision data, if any
+      when:
+        - cm_provision_data.resources | default([]) | length > 0
+      block:
+        - name: Merge provision_data from all ConfigMaps
+          ansible.builtin.set_fact:
+            provision_data: "{{ provision_data | default({}) | combine(item.data.provision_data | from_yaml, recursive=True) }}"
+          loop: "{{ cm_provision_data.resources }}"
+          when: item.data.provision_data is defined
+
+        # The `users` key is the one that creates the Users tab, so a CI that
+        # wants the common links WITHOUT the tab can drop it here. Doing it on
+        # this side matters: the publisher is often a Helm chart the CI does
+        # not own, so "just don't emit users" is not always available to it.
+        - name: Drop the users dict when only common data was asked for
+          ansible.builtin.set_fact:
+            provision_data: "{{ provision_data | dict2items | rejectattr('key', 'eq', 'users') | items2dict }}"
+          when:
+            - not (ocp4_workload_gitops_bootstrap_provision_data_users | bool)
+            - provision_data is defined
+            - provision_data.users is defined
+
+        - name: Add data to agnosticd_user_info
+          agnosticd.core.agnosticd_user_info:
+            data: "{{ provision_data }}"
+          when: provision_data | default({}) | length > 0
