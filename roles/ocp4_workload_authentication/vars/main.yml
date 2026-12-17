@@ -27,6 +27,10 @@ _ocp4_workload_authentication_cluster_accounts: >-
 _ocp4_workload_authentication_auth_method: ""
 _aro_hosted_control_plane: false
 
+# Hosted control planes do not install this operator. Default true so a
+# classic cluster still waits if the lookup did not run.
+_ocp4_workload_authentication_operator_present: true
+
 # Internal result used to reject direct OIDC on the built-in OAuth path.
 _ocp4_workload_authentication_config: {}
 
