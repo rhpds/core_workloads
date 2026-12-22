@@ -50,3 +50,19 @@
   vars:
     install_operator_action: remove
     install_operator_name: rhacs-operator
+
+# KCS 7151037 rollback order: the operator (and IGNORE_UNSAFE_RBAC with it)
+# is gone at this point, so the admission policy can be removed safely.
+- name: Remove rhacs-require-cluster-privileges ValidatingAdmissionPolicyBinding
+  kubernetes.core.k8s:
+    state: absent
+    api_version: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    name: rhacs-require-cluster-privileges
+
+- name: Remove rhacs-require-cluster-privileges ValidatingAdmissionPolicy
+  kubernetes.core.k8s:
+    state: absent
+    api_version: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    name: rhacs-require-cluster-privileges

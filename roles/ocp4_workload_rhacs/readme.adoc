@@ -2,6 +2,12 @@
 
 == Recent Updates
 
+*ocp4_workload_rhacs_unsafe_rbac_mitigation*: true::
+RHACS operator 5.0.2, 4.11.9 and 4.10.13 mark a new Central or SecuredCluster as Tainted (UnsafeRBAC) while OLMv0 role aggregation is enabled (RHSB-2026-022), so the operator never deploys it.
+When true, the role enforces the `rhacs-require-cluster-privileges` ValidatingAdmissionPolicy before installing the operator, then installs it with `IGNORE_UNSAFE_RBAC=true` in the Subscription so it also reconciles previously tainted CRs (KCS 7151037, step 3 option 2).
+The `Tainted` condition can stay on a CR after it is reconciled. The removal path deletes the policy and its binding.
+Requires `ValidatingAdmissionPolicy` (OpenShift 4.17 or later).
+
 *ocp4_workload_rhacs_enable_route_certs*: true::
 To avoid browser cert nag screens, this adds the Stackrox CA cert to the Route for Central.
 
