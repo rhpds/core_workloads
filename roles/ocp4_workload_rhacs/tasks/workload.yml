@@ -1,4 +1,17 @@
 ---
+# RHSB-2026-022 / KCS 7151037 step 3, option 2: enforce the admission policy
+# first, then install the operator with IGNORE_UNSAFE_RBAC=true so it
+# reconciles new (and previously tainted) Central and SecuredCluster CRs.
+- name: Enforce rhacs-require-cluster-privileges ValidatingAdmissionPolicy
+  when: ocp4_workload_rhacs_unsafe_rbac_mitigation | bool
+  kubernetes.core.k8s:
+    state: present
+    template: rhacs-require-cluster-privileges.yaml.j2
+  register: r_rhacs_vap
+  until: r_rhacs_vap is successful
+  retries: 5
+  delay: 5
+
 - name: Install RHACS Operator
   ansible.builtin.include_role:
     name: install_operator
@@ -12,6 +25,9 @@
     install_operator_use_catalog_snapshot: "{{ ocp4_workload_rhacs_install_operator_use_catalog_snapshot }}"
     install_operator_catalogsource_image: "{{ ocp4_workload_rhacs_install_operator_catalog_source_image | default('') }}"
     install_operator_catalogsource_image_tag: "{{ ocp4_workload_rhacs_install_operator_catalog_source_tag | default('') }}"
+    install_operator_subscription_config: >-
+      {{ {'env': [{'name': 'IGNORE_UNSAFE_RBAC', 'value': 'true'}]}
+         if ocp4_workload_rhacs_unsafe_rbac_mitigation | bool else {} }}
 
 - name: Create Central Namespace
   kubernetes.core.k8s:

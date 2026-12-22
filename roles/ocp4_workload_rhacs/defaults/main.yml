@@ -9,6 +9,14 @@ ocp4_workload_rhacs_install_operator_catalog_source_tag: "v4.20_2026_03_09"
 ocp4_workload_rhacs_automatic_install_plan_approval: true
 ocp4_workload_rhacs_install_operator_starting_csv: ""
 
+# RHSB-2026-022: RHACS operator 5.0.2, 4.11.9 and 4.10.13 taint new Central and
+# SecuredCluster CRs (UnsafeRBAC) while OLMv0 role aggregation is enabled.
+# When true, enforce the rhacs-require-cluster-privileges admission policy
+# before installing the operator, then install it with IGNORE_UNSAFE_RBAC=true
+# so it reconciles new and previously tainted CRs (KCS 7151037, step 3
+# option 2). Requires ValidatingAdmissionPolicy (OpenShift 4.17 or later).
+ocp4_workload_rhacs_unsafe_rbac_mitigation: true
+
 ocp4_workload_rhacs_central_namespace: stackrox
 # Enable the new V4 central scanner
 ocp4_workload_rhacs_enable_central_scanner_v4: false
